@@ -1154,7 +1154,42 @@ func (d *DotGit) RemoveRef(name plumbing.ReferenceName) error {
 		return err
 	}
 
+	if perr := d.removeEmptyParentDirs(path); perr != nil {
+		return perr
+	}
+
 	return d.rewritePackedRefsWithoutRef(name)
+}
+
+// removeEmptyParentDirs removes empty parent directories left behind after
+// deleting a loose reference. Git itself does this when deleting a branch: it
+// walks up from the deleted file, removing each directory that has become
+// empty, but never the well-known ref namespace directories (refs/,
+// refs/heads/, refs/tags/, refs/remotes/, …). This prevents leftover
+// directories from blocking later references that would conflict with a
+// directory name (e.g. removing refs/heads/bugfix/1 should not leave an empty
+// bugfix/ directory that prevents creating refs/heads/bugfix).
+func (d *DotGit) removeEmptyParentDirs(refPath string) error {
+	dir := path.Dir(refPath)
+	for dir != "" && dir != "." && dir != "/" && strings.Count(dir, "/") >= 2 {
+		entries, err := d.fs.ReadDir(dir)
+		if err != nil {
+			// If we can't read the directory (it may not exist), stop.
+			return nil
+		}
+		if len(entries) > 0 {
+			// Directory still has entries, stop cleaning up.
+			return nil
+		}
+
+		if err := d.fs.Remove(dir); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+
+		dir = path.Dir(dir)
+	}
+
+	return nil
 }
 
 func refsRecvFunc(refs *[]*plumbing.Reference, seen map[plumbing.ReferenceName]bool) refsRecv {

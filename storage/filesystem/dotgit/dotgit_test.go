@@ -260,6 +260,58 @@ func (s *SuiteDotGit) TestRemoveRefFromReferenceFile() {
 	s.Nil(ref)
 }
 
+func (s *SuiteDotGit) TestRemoveRefCleansUpEmptyParentDirs() {
+	fs := memfs.New()
+	dir := New(fs)
+
+	// Create a nested reference refs/heads/bugfix/1.
+	nestedName := plumbing.ReferenceName("refs/heads/bugfix/1")
+	err := dir.SetRef(plumbing.NewReferenceFromStrings(string(nestedName), "target1"), nil)
+	s.Require().NoError(err)
+
+	// The parent directory should exist.
+	_, err = fs.Stat("refs/heads/bugfix")
+	s.Require().NoError(err)
+
+	// Remove the nested reference.
+	err = dir.RemoveRef(nestedName)
+	s.Require().NoError(err)
+
+	// The empty "bugfix" directory should have been cleaned up.
+	_, err = fs.Stat("refs/heads/bugfix")
+	s.Error(err)
+
+	// refs/heads should still exist (it is a well-known directory and must
+	// not be removed just because it became empty).
+	_, err = fs.Stat("refs/heads")
+	s.Require().NoError(err)
+
+	// Now we can create refs/heads/bugfix without conflict (no leftover dir).
+	flatName := plumbing.ReferenceName("refs/heads/bugfix")
+	err = dir.SetRef(plumbing.NewReferenceFromStrings(string(flatName), "target2"), nil)
+	s.Require().NoError(err)
+}
+
+func (s *SuiteDotGit) TestRemoveRefDoesNotRemoveNonEmptyParentDir() {
+	fs := memfs.New()
+	dir := New(fs)
+
+	// Create two nested references sharing a parent directory.
+	err := dir.SetRef(plumbing.NewReferenceFromStrings("refs/heads/bugfix/1", "target1"), nil)
+	s.Require().NoError(err)
+	err = dir.SetRef(plumbing.NewReferenceFromStrings("refs/heads/bugfix/2", "target2"), nil)
+	s.Require().NoError(err)
+
+	// Remove one of them.
+	err = dir.RemoveRef(plumbing.ReferenceName("refs/heads/bugfix/1"))
+	s.Require().NoError(err)
+
+	// The parent directory must still exist because it still has an entry.
+	info, err := fs.Stat("refs/heads/bugfix")
+	s.Require().NoError(err)
+	s.True(info.IsDir())
+}
+
 func (s *SuiteDotGit) TestRemoveRefFromPackedRefs() {
 	fs, err := fixtures.Basic().ByTag(".git").One().DotGit()
 	s.Require().NoError(err)
